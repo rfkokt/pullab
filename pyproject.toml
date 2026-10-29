@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pullab"
-version = "1.3.0"
+version = "1.4.0"
 description = "Cek tag, commit, versi, dan React/Next.js repo GitLab"
 readme = "README.md"
 requires-python = ">=3.9"

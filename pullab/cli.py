@@ -6,6 +6,7 @@ import getpass
 import json
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import textwrap
@@ -85,14 +86,31 @@ def js_versions(package, lock=None):
     return result
 
 
+# System CA bundles; the standalone binary's bundled OpenSSL looks in build-machine paths.
+CA_FILES = ('/etc/ssl/cert.pem', '/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt',
+            '/etc/ssl/ca-bundle.pem', '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem')
+
+
+def ssl_context():
+    context = ssl.create_default_context()
+    if getattr(sys, 'frozen', False) and sys.platform != 'win32':
+        for path in CA_FILES:
+            if Path(path).is_file():
+                context.load_verify_locations(path)
+                break
+    return context
+
+
 def load_repos(base_url, token, pattern=DEFAULT_PATTERN, branches=(), scope=''):
     """Repos you are a member of, or only those in group/project `scope`.
 
     With `branches`, read the HEAD of the first matching branch; otherwise the latest tag's commit.
     """
+    context = ssl_context()
+
     def api(path):
         request = urllib.request.Request(base_url + '/api/v4/' + path, headers={'PRIVATE-TOKEN': token})
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30, context=context) as response:
             return json.load(response), response.headers
 
     def paged(path):

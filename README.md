@@ -3,7 +3,7 @@
 CLI to check the latest tag, commit, version in the commit message, and React/Next.js
 versions for repos on any GitLab instance (gitlab.com or self-hosted).
 
-Requires Python 3.9+; no pip dependencies.
+No Python needed with the one-line install. From source it needs Python 3.9+, no pip dependencies.
 
 ## One-line install
 
@@ -17,17 +17,23 @@ Windows (PowerShell):
 irm https://pullab.rdev.web.id/pullab/install.ps1 | iex
 ```
 
-Needs Python 3.9+ already installed. Installs a single `pullab.pyz` into
-`~/.local/share/pullab` (Windows: `%LOCALAPPDATA%\pullab`) plus a `pullab` launcher.
-Re-run the same command to update.
+No Python needed: it downloads a standalone build (PyInstaller, about 9 MB) for
+macOS (Apple Silicon/Intel), Linux (x64/arm64) or Windows (x64; ARM via emulation) into
+`~/.local/share/pullab` (Windows: `%LOCALAPPDATA%\pullab`) with a `pullab` command.
+If that build cannot run (e.g. very old Linux glibc) and Python 3.9+ is present, it
+installs `pullab.pyz` instead. Re-run the same command to update.
+Builds are unsigned, so Windows SmartScreen/antivirus may warn on first run.
 
 Hosted on the `vps-oracle` VPS at `https://pullab.rdev.web.id/pullab/`: Cloudflare Tunnel
 (`cloudflared` container) in front of the Docker container `pullab-dist` (caddy, read-only
 mount of `/srv/pullab`), which also listens on the Tailscale address `100.72.189.59:8390`.
-Publish a new version (bump `__version__` in `pullab/__init__.py` first):
+Publish a new version: bump the version in `pullab/__init__.py` and `pyproject.toml`, push a
+tag `vX.Y.Z`; `.github/workflows/release.yml` builds every OS and creates a GitHub release.
+Then copy the release to the VPS:
 ```sh
-python3 build.py --base-url https://pullab.rdev.web.id/pullab
-scp dist/* vps-oracle:/tmp/ && ssh vps-oracle 'sudo install -m 644 /tmp/install.sh /tmp/install.ps1 /tmp/pullab.pyz /srv/pullab/ && rm /tmp/install.sh /tmp/install.ps1 /tmp/pullab.pyz'
+rm -rf dist && python3 build.py --base-url https://pullab.rdev.web.id/pullab
+gh release download vX.Y.Z -R rfkokt/pullab -D dist -p 'pullab-*'
+ssh vps-oracle mkdir -p /tmp/pullab-dist && scp dist/* vps-oracle:/tmp/pullab-dist/ && ssh vps-oracle 'sudo install -m 644 /tmp/pullab-dist/* /srv/pullab/ && rm -r /tmp/pullab-dist'
 ```
 Container: `docker run -d --name pullab-dist --restart unless-stopped -p 100.72.189.59:8390:80 -v /srv/pullab:/srv/pullab:ro caddy:2-alpine caddy file-server --root /srv --listen :80`
 Take it offline: `ssh vps-oracle 'docker rm -f pullab-dist'`
