@@ -9,23 +9,24 @@ Requires Python 3.9+; no pip dependencies.
 
 macOS / Linux:
 ```sh
-curl -fsSL http://100.72.189.59:8390/pullab/install.sh | sh
+curl -fsSL https://pullab.rdev.web.id/pullab/install.sh | sh
 ```
 
 Windows (PowerShell):
 ```powershell
-irm http://100.72.189.59:8390/pullab/install.ps1 | iex
+irm https://pullab.rdev.web.id/pullab/install.ps1 | iex
 ```
 
 Needs Python 3.9+ already installed. Installs a single `pullab.pyz` into
 `~/.local/share/pullab` (Windows: `%LOCALAPPDATA%\pullab`) plus a `pullab` launcher.
 Re-run the same command to update.
 
-Hosted on the `vps-oracle` VPS, reachable only from the Tailscale network: Docker container
-`pullab-dist` (caddy, read-only mount of `/srv/pullab`) on `100.72.189.59:8390`.
+Hosted on the `vps-oracle` VPS at `https://pullab.rdev.web.id/pullab/`: Cloudflare Tunnel
+(`cloudflared` container) in front of the Docker container `pullab-dist` (caddy, read-only
+mount of `/srv/pullab`), which also listens on the Tailscale address `100.72.189.59:8390`.
 Publish a new version (bump `__version__` in `pullab/__init__.py` first):
 ```sh
-python3 build.py --base-url http://100.72.189.59:8390/pullab
+python3 build.py --base-url https://pullab.rdev.web.id/pullab
 scp dist/* vps-oracle:/tmp/ && ssh vps-oracle 'sudo install -m 644 /tmp/install.sh /tmp/install.ps1 /tmp/pullab.pyz /srv/pullab/ && rm /tmp/install.sh /tmp/install.ps1 /tmp/pullab.pyz'
 ```
 Container: `docker run -d --name pullab-dist --restart unless-stopped -p 100.72.189.59:8390:80 -v /srv/pullab:/srv/pullab:ro caddy:2-alpine caddy file-server --root /srv --listen :80`
