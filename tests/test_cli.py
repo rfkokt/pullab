@@ -178,6 +178,7 @@ class TokenTests(unittest.TestCase):
         from unittest.mock import patch
         from pullab import cli
         unauthorized = urllib.error.HTTPError('u', 401, 'Unauthorized', {}, None)
+        patch('pullab.cli.token_store.secure_backend', return_value='test').start()
         patch('pullab.cli.token_store.save_config').start()
         patch('pullab.cli.token_store.load_config', return_value={}).start()
         self.addCleanup(patch.stopall)
