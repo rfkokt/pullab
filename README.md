@@ -23,6 +23,10 @@ lama) dan ada Python 3.9+, yang dipasang `pullab.pyz`.
 
 - Update: jalankan lagi perintah install yang sama.
 - Build tidak ditandatangani, jadi Windows SmartScreen/antivirus bisa memberi peringatan saat pertama jalan.
+- Windows dengan **Smart App Control** aktif memblokir `pullab.exe` karena belum ditandatangani.
+  Installer lalu otomatis memakai `pullab.pyz` lewat Python (`py`/`python`, versi 3.9+) dengan
+  perintah `pullab` yang sama. Kalau Python belum ada: `winget install Python.Python.3.12`,
+  buka terminal baru, lalu jalankan lagi perintah install.
 - Cek versi: `pullab --version`.
 - Uninstall (macOS/Linux): `rm -rf ~/.local/share/pullab ~/.local/bin/pullab`.
   Windows: hapus folder `%LOCALAPPDATA%\pullab` dan entrinya dari PATH user.
