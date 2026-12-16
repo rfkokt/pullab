@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import __version__, token_store
+from . import __version__, commits, token_store
 
 def parse_gitlab_url(text):
     """Split user input into (base URL, group/project path).
@@ -101,11 +101,8 @@ def ssl_context():
     return context
 
 
-def load_repos(base_url, token, pattern=DEFAULT_PATTERN, branches=(), scope=''):
-    """Repos you are a member of, or only those in group/project `scope`.
-
-    With `branches`, read the HEAD of the first matching branch; otherwise the latest tag's commit.
-    """
+def gitlab_client(base_url, token):
+    """Returns (api, paged): one GET, and a GET that follows every page."""
     context = ssl_context()
 
     def api(path):
@@ -121,6 +118,11 @@ def load_repos(base_url, token, pattern=DEFAULT_PATTERN, branches=(), scope=''):
             page = headers.get('X-Next-Page')
         return items
 
+    return api, paged
+
+
+def find_projects(api, paged, scope=''):
+    """Repos you are a member of, or only those in group/project `scope`, sorted by path."""
     if not scope:
         # membership=true: on gitlab.com the plain list is every public project.
         projects = paged('projects?simple=true&membership=true')
@@ -137,6 +139,16 @@ def load_repos(base_url, token, pattern=DEFAULT_PATTERN, branches=(), scope=''):
                 if error.code != 404:
                     raise
                 raise LookupError(scope) from None
+    return sorted(projects, key=lambda p: p['path_with_namespace'].lower())
+
+
+def load_repos(base_url, token, pattern=DEFAULT_PATTERN, branches=(), scope=''):
+    """One row per repo in `scope`.
+
+    With `branches`, read the HEAD of the first matching branch; otherwise the latest tag's commit.
+    """
+    api, paged = gitlab_client(base_url, token)
+    projects = find_projects(api, paged, scope)
 
     def raw_json(project, path, ref):
         try:
@@ -199,7 +211,7 @@ def load_repos(base_url, token, pattern=DEFAULT_PATTERN, branches=(), scope=''):
         return row
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        return list(pool.map(read, sorted(projects, key=lambda p: p['path_with_namespace'].lower())))
+        return list(pool.map(read, projects))
 
 
 def safe_text(value):
@@ -278,6 +290,14 @@ def xml_text(value):
 
 
 def write_xlsx(rows, path):
+    values = [[n, row['repo'], row.get('tag') or '', row.get('branch') or '', row.get('sha', ''), ', '.join(row.get('versions', [])),
+               row.get('react') or '', row.get('next') or '',
+               row.get('error') or row.get('note') or (row.get('message') or '').strip(), row.get('date') or '',
+               row['url'], row.get('tag_url', ''), row.get('commit_url', '')] for n, row in enumerate(rows, 1)]
+    write_sheet('Repo', XLSX_COLUMNS, values, path, links=(10, 11, 12), wrapped=(8,))
+
+
+def write_sheet(title, columns, rows, path, links=(), wrapped=()):
     """Write a single-sheet .xlsx with only the standard library."""
     def ref(col, row):
         return chr(ord('A') + col) + str(row)
@@ -291,21 +311,17 @@ def write_xlsx(rows, path):
             return f'<c r="{ref(col, row)}" s="2" t="str"><f>HYPERLINK("{link}")</f><v>{text}</v></c>'
         return f'<c r="{ref(col, row)}" s="{style if style != 2 else 0}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>'
 
-    lines = ['<row r="1">' + ''.join(cell(i, 1, name, 1) for i, (name, _) in enumerate(XLSX_COLUMNS)) + '</row>']
-    for n, row in enumerate(rows, 1):
-        values = [n, row['repo'], row.get('tag') or '', row.get('branch') or '', row.get('sha', ''), ', '.join(row.get('versions', [])),
-                  row.get('react') or '', row.get('next') or '',
-                  row.get('error') or row.get('note') or (row.get('message') or '').strip(), row.get('date') or '',
-                  row['url'], row.get('tag_url', ''), row.get('commit_url', '')]
-        lines.append(f'<row r="{n + 1}">' + ''.join(cell(i, n + 1, v, 2 if i >= 10 else 3 if i == 8 else 0) for i, v in enumerate(values)) + '</row>')
-    last = ref(len(XLSX_COLUMNS) - 1, len(rows) + 1)
-    cols = ''.join(f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>' for i, (_, w) in enumerate(XLSX_COLUMNS, 1))
+    lines = ['<row r="1">' + ''.join(cell(i, 1, name, 1) for i, (name, _) in enumerate(columns)) + '</row>']
+    for n, values in enumerate(rows, 2):
+        lines.append(f'<row r="{n}">' + ''.join(cell(i, n, v, 2 if i in links else 3 if i in wrapped else 0) for i, v in enumerate(values)) + '</row>')
+    last = ref(len(columns) - 1, len(rows) + 1)
+    cols = ''.join(f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>' for i, (_, w) in enumerate(columns, 1))
     ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
     files = {
         '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
         '_rels/.rels': f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-        'xl/workbook.xml': f'<?xml version="1.0" encoding="UTF-8"?><workbook {ns} xmlns:r="{rel}"><sheets><sheet name="Repo" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Repo!$A$1:${last[0]}${len(rows) + 1}</definedName></definedNames></workbook>',
+        'xl/workbook.xml': f'<?xml version="1.0" encoding="UTF-8"?><workbook {ns} xmlns:r="{rel}"><sheets><sheet name="{title}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">{title}!$A$1:${last[0]}${len(rows) + 1}</definedName></definedNames></workbook>',
         'xl/_rels/workbook.xml.rels': f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>',
         # Styles: 0 default, 1 bold header with fill, 2 hyperlink, 3 wrapped text.
         'xl/styles.xml': f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {ns}><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf applyAlignment="1"><alignment vertical="top"/></xf><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf fontId="2" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf><xf applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs></styleSheet>',
@@ -381,6 +397,12 @@ def parse_args(argv):
     parser.add_argument('-o', '--excel', metavar='FILE.xlsx', help='Langsung simpan hasil ke file Excel ini.')
     parser.add_argument('--version', action='version', version='%(prog)s ' + __version__)
     parser.add_argument('--tsv', action='store_true', help='Cetak sebagai teks dipisahkan tab.')
+    parser.add_argument('--commits', action='store_true',
+                        help='Mode riwayat commit: semua commit milikmu di semua branch, untuk rentang tanggal tertentu.')
+    parser.add_argument('--since', metavar='YYYY-MM-DD', help='Tanggal awal untuk --commits.')
+    parser.add_argument('--until', metavar='YYYY-MM-DD', help='Tanggal akhir untuk --commits. Kosong = hari ini.')
+    parser.add_argument('--author', help='Author untuk --commits: potongan nama/email, pisahkan koma. Kosong = pemilik token.')
+    parser.add_argument('--merges', action='store_true', help='Ikutkan merge commit di --commits.')
     parser.add_argument('--new-url', action='store_true', help='Lewati menu URL tersimpan dan input URL baru.')
     parser.add_argument('--list-urls', action='store_true', help='Tampilkan URL GitLab tersimpan lalu keluar.')
     parser.add_argument('--forget-url', action='store_true',
@@ -520,11 +542,54 @@ def offer_save_token(host, token):
     print(f'Token tersimpan di {where}. Hapus dengan: --logout' if where else 'Token tidak tersimpan.', file=sys.stderr)
 
 
+def ask_date(label, default=None):
+    while True:
+        text = input(f'{label} (YYYY-MM-DD{"; Enter = " + default.isoformat() if default else ""}): ').strip()
+        if not text and default:
+            return default
+        try:
+            return commits.parse_date(text)
+        except ValueError:
+            print('Tanggal tidak valid. Contoh: 2026-11-01', file=sys.stderr)
+
+
+def print_commits(rows, tsv):
+    values = commits.table_values(rows)
+    if tsv:
+        print('\t'.join(name for name, _ in commits.COLUMNS))
+        for row in values:
+            print('\t'.join(safe_text(v) for v in row))
+        return
+    for n, date, time, repo, author, _, title, _, sha, _ in values:
+        print(safe_text(f'{n:>4}. {date} {time}  {sha[:8]}  {repo.rsplit("/", 1)[-1]}  [{author}]  {title}'))
+
+
+def report_commits(rows, others, failed, own):
+    if others and (own or not rows):
+        # Local git config often differs from the GitLab profile; show who was skipped.
+        print('\nAuthor lain di rentang ini (tidak ikut). Kalau ada yang itu kamu, ulangi dengan --author "nama atau email":', file=sys.stderr)
+        for name, count in others.most_common(15):
+            print(safe_text(f'  {count:>4}  {name}'), file=sys.stderr)
+    if failed:
+        print('Gagal dibaca: ' + safe_text(', '.join(failed)), file=sys.stderr)
+    print(f'{len(rows)} commit dari {len({r["repo"] for r in rows})} repo; {len(failed)} repo gagal dibaca.', file=sys.stderr)
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     tsv = args.tsv
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
+    if not args.commits and (args.since or args.until or args.author or args.merges):
+        print('--since, --until, --author, dan --merges hanya untuk mode --commits.', file=sys.stderr)
+        return 1
+    since = until = None
+    try:
+        since = commits.parse_date(args.since) if args.since else None
+        until = commits.parse_date(args.until) if args.until else None
+    except ValueError:
+        print('Tanggal tidak valid. Contoh: --since 2026-11-01', file=sys.stderr)
+        return 1
     urls = saved_urls()
     if args.list_urls:
         print('\n'.join(urls) if urls else 'Belum ada URL GitLab tersimpan.')
@@ -599,21 +664,36 @@ def main(argv=None):
         except ValueError:
             print('Token tidak valid.', file=sys.stderr)
             return 1
-        spec = args.version_format
-        if spec is None:
-            spec = input('Format versi di pesan commit (contoh alpha.0.2.230; pisahkan koma; Enter = alpha.x.x.x): ')
-        try:
-            pattern = build_pattern(spec)
-        except re.error as error:
-            print(f'Regex tidak valid: {error}', file=sys.stderr)
-            return 1
-        branch_spec = args.branch
-        if branch_spec is None:
-            branch_spec = input('Branch (contoh production,prod; pisahkan koma, dipakai yang pertama ada; Enter = commit dari tag terbaru): ')
-        branches = [b.strip() for b in branch_spec.split(',') if b.strip()]
+        if args.commits:
+            since = since or ask_date('Dari tanggal')
+            until = until or (datetime.date.today() if args.since else ask_date('Sampai tanggal', datetime.date.today()))
+            if since > until:
+                print('Tanggal awal lebih besar dari tanggal akhir.', file=sys.stderr)
+                return 1
+            authors = [a.strip() for a in (args.author or '').split(',') if a.strip()]
+
+            def fetch(token):
+                api, paged = gitlab_client(base_url, token)
+                return commits.load_commits(api, paged, find_projects(api, paged, scope), since, until, authors, args.merges)
+        else:
+            spec = args.version_format
+            if spec is None:
+                spec = input('Format versi di pesan commit (contoh alpha.0.2.230; pisahkan koma; Enter = alpha.x.x.x): ')
+            try:
+                pattern = build_pattern(spec)
+            except re.error as error:
+                print(f'Regex tidak valid: {error}', file=sys.stderr)
+                return 1
+            branch_spec = args.branch
+            if branch_spec is None:
+                branch_spec = input('Branch (contoh production,prod; pisahkan koma, dipakai yang pertama ada; Enter = commit dari tag terbaru): ')
+            branches = [b.strip() for b in branch_spec.split(',') if b.strip()]
+
+            def fetch(token):
+                return load_repos(base_url, token, pattern, branches, scope)
         print(f"Mengambil data dari {base_url}{'/' + scope if scope else ''} ...", file=sys.stderr)
         try:
-            rows = load_repos(base_url, token, pattern, branches, scope)
+            rows = fetch(token)
         except urllib.error.HTTPError as error:
             if not saved or error.code != 401:
                 raise
@@ -627,8 +707,12 @@ def main(argv=None):
             except ValueError:
                 print('Token tidak valid.', file=sys.stderr)
                 return 1
-            rows = load_repos(base_url, token, pattern, branches, scope)
-        (print_tsv if tsv else print_table)(rows)
+            rows = fetch(token)
+        if args.commits:
+            rows, others, failed = rows
+            print_commits(rows, tsv)
+        else:
+            (print_tsv if tsv else print_table)(rows)
         excel = args.excel
         if excel is None and input('\nExport ke Excel? (y/N): ').strip().lower() in ('y', 'ya', 'yes'):
             excel = choose_excel_path()
@@ -637,12 +721,18 @@ def main(argv=None):
         if excel:
             if not excel.lower().endswith('.xlsx'):
                 excel += '.xlsx'
-            write_xlsx(rows, excel)
+            if args.commits:
+                write_sheet('Commit', commits.COLUMNS, commits.table_values(rows), excel, links=(9,), wrapped=(6, 7))
+            else:
+                write_xlsx(rows, excel)
             print(f'Excel tersimpan: {Path(excel).resolve()}', file=sys.stderr)
         if not saved:
             offer_save_token(host, token)
         if url not in saved_urls():
             offer_save_url(url)
+        if args.commits:
+            report_commits(rows, others, failed, own=not authors)
+            return 1 if failed else 0
         errors = sum('error' in r for r in rows)
         source = f"commit terbaru branch {', '.join(branches)}" if branches else 'commit dari tag terbaru (bukan HEAD branch)'
         print(f'{len(rows)} repo; {errors} gagal dibaca. Sumber: {source}.', file=sys.stderr)

@@ -84,6 +84,20 @@ Untuk output teks dipisah tab (mudah ditempel ke spreadsheet), tambahkan `--tsv`
 
 pullab tetap harus dijalankan di terminal interaktif, karena token dan pilihan simpan ditanyakan di sana.
 
+## Riwayat commit per orang
+
+Untuk mengambil semua commit milikmu di rentang tanggal tertentu, dari semua branch:
+
+```sh
+pullab --commits -u https://gitlab.perusahaan.com/nama-grup --since 2026-11-01 --until 2026-12-15 -o commit-saya.xlsx
+```
+
+- Tanpa `--author`, yang diambil adalah commit pemilik token (cocok nama, username, atau email di profil GitLab).
+- Kalau nama/email di git lokal beda dengan profil GitLab, commit-nya tidak ikut. Author yang terlewat
+  ditampilkan di akhir; ulangi dengan `--author "rifki,purwa"` (potongan nama/email, pisahkan koma).
+- Merge commit tidak ikut, kecuali dengan `--merges`. Commit hasil rebase/cherry-pick dihitung sekali.
+- `--since` dan `--until` memfilter tanggal commit masuk; kolom Tanggal menampilkan tanggal commit ditulis.
+
 ## Membaca hasil
 
 Kolom tabel:
@@ -131,6 +145,10 @@ pakai token tersimpan, input token baru, atau logout.
 | `-b production,prod` | urutan prioritas branch; kosong = commit dari tag terbaru |
 | `-o laporan.xlsx` | langsung simpan ke Excel tanpa ditanya |
 | `--tsv` | cetak sebagai teks dipisah tab |
+| `--commits` | mode riwayat commit per orang |
+| `--since`, `--until` | rentang tanggal `YYYY-MM-DD` untuk `--commits` |
+| `--author "a,b"` | author untuk `--commits`; kosong = pemilik token |
+| `--merges` | ikutkan merge commit di `--commits` |
 | `--new-url` | lewati menu URL tersimpan, input URL baru |
 | `--list-urls` | tampilkan URL tersimpan lalu keluar |
 | `--forget-url` | hapus semua URL tersimpan; dengan `-u <url>` hanya URL itu |
